@@ -1,6 +1,9 @@
 library(tidyverse)
 
-master <- read_csv("output/data/master_cohort_analysis.csv")
+master <- read_csv("/home/bennet/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis_copy/output/data/master_cohort_analysis.csv",
+                   col_types = cols(
+                     death_date = col_date()
+                   ))
 
 
 df <- master %>% 
@@ -16,7 +19,8 @@ df <- master %>%
          #primary_test_raw_sample_collection_date,
          #primary_test_raw_sample_received_date,
          primary_test_raw_result_date,
-         patient_result) %>% 
+         patient_result,
+         death_date) %>% 
   rename(birth_date = dob,
          admit_date = reviewed_raw_mpse_admit_date,
          review_date = reviewed_raw_mpse_review_date,
@@ -47,7 +51,8 @@ event_key <- tribble(
   "review_date",               "MPSE review",
   "GK_enrollment_date",        "GK enrollment",
   "test_order_date",           "Test order",
-  "test_result_date",          "Result date"
+  "test_result_date",          "Result date",
+  "death_date",                "Deceased date"
 )
 
 # Sort patients within each diagnostic category by time from admission to
@@ -168,7 +173,8 @@ milestone_colours <- c(
   "MPSE review" = "#0072B2",
   "GK enrollment" = "#009E73",
   "Test order" = "#E69F00",
-  "Result date" = "#737373"
+  "Result date" = "#737373",
+  "Deceased date" = "#000000"
 )
 
 timeline_plot <- ggplot() +
@@ -258,7 +264,7 @@ timeline_plot <- ggplot() +
     name = NULL
   ) +
   scale_shape_manual(
-    values = c(17, 15, 4, 8, 7),
+    values = c(17, 15, 4, 8, 7, 2),
     name = NULL
   ) +
   guides(
@@ -309,6 +315,7 @@ elapsed_time_data <- df %>%
     project_id,
     test_diagnostic_category,
     mpse_review_days = as.integer(review_date - admit_date),
+    test_order_days = as.integer(test_order_date - admit_date),
     `MPSE review` = as.integer(review_date - admit_date),
     `Test order` = as.integer(test_order_date - admit_date),
     `Result date` = as.integer(test_result_date - admit_date)
@@ -424,20 +431,26 @@ run_pairwise_tests <- function(data) {
 
 pairwise_results <- run_pairwise_tests(boxplot_data)
 
-# Sensitivity analysis: for test order and result date, exclude observations
-# that occurred before the patient's MPSE review. MPSE review observations are
-# retained because the event and reference date are identical.
+# Sensitivity analysis: restrict every event comparison to patients whose test
+# order occurred on or after their MPSE review. This patient-level restriction
+# is applied to MPSE review, test order, and result-date outcomes alike.
 sensitivity_data <- boxplot_data %>%
-  filter(days >= mpse_review_days)
+  filter(
+    !is.na(test_order_days),
+    test_order_days >= mpse_review_days
+  )
 
 pairwise_sensitivity_results <- run_pairwise_tests(
   sensitivity_data
 )
 
-# Sensitivity analysis: retain only observations that occurred on or after
-# admission. Same-day observations are retained.
+# Sensitivity analysis: restrict every event comparison to patients whose test
+# order occurred on or after admission. Same-day test orders are retained.
 admission_sensitivity_data <- boxplot_data %>%
-  filter(days >= 0)
+  filter(
+    !is.na(test_order_days),
+    test_order_days >= 0
+  )
 
 pairwise_admission_sensitivity_results <- run_pairwise_tests(
   admission_sensitivity_data
@@ -461,11 +474,11 @@ pairwise_comparison_table <- bind_rows(
     mutate(analysis = "Primary analysis"),
   pairwise_sensitivity_results %>%
     mutate(
-      analysis = "Sensitivity: on/after MPSE review"
+      analysis = "Sensitivity: order on/after MPSE review"
     ),
   pairwise_admission_sensitivity_results %>%
     mutate(
-      analysis = "Sensitivity: on/after admission"
+      analysis = "Sensitivity: order on/after admission"
     )
 ) %>%
   transmute(
@@ -502,7 +515,10 @@ pairwise_comparison_table <- bind_rows(
     `Welch p` = format_p_value(welch_p_value)
   )
 
-boxplot_plot <- ggplot(
+zero_axis_fraction <- (0 - shared_x_limits[1]) / diff(shared_x_limits)
+boxplot_x_breaks <- shared_x_breaks[shared_x_breaks < 250]
+
+boxplot_base <- ggplot(
   boxplot_data,
   aes(
     x = days,
@@ -523,16 +539,16 @@ boxplot_plot <- ggplot(
     linewidth = 0.55,
     outlier.shape = NA,
     orientation = "y",
-    position = position_dodge(width = 0.62)
+    position = position_dodge(width = 0.68)
   ) +
   geom_jitter(
     alpha = 0.5,
-    size = 1.25,
+    size = 1.4,
     stroke = 0,
     position = position_jitterdodge(
       jitter.width = 0,
-      jitter.height = 0.05,
-      dodge.width = 0.62,
+      jitter.height = 0.035,
+      dodge.width = 0.68,
       seed = 123
     )
   ) +
@@ -540,12 +556,12 @@ boxplot_plot <- ggplot(
     fun = mean,
     geom = "point",
     shape = 23,
-    size = 2.8,
-    stroke = 0.65,
+    size = 1.6,
+    stroke = 0.55,
     colour = "grey20",
     fill = "white",
     orientation = "y",
-    position = position_dodge(width = 0.62)
+    position = position_dodge(width = 0.68)
   ) +
   scale_fill_manual(
     values = category_colours,
@@ -556,9 +572,9 @@ boxplot_plot <- ggplot(
     name = NULL
   ) +
   scale_x_continuous(
-    breaks = shared_x_breaks,
+    breaks = boxplot_x_breaks,
     limits = shared_x_limits,
-    expand = expansion(mult = c(0.01, 0.02))
+    expand = expansion(mult = c(0.01, 0))
   ) +
   scale_y_discrete(
     limits = rev(levels(boxplot_data$event))
@@ -576,23 +592,118 @@ boxplot_plot <- ggplot(
     panel.grid.minor = element_blank(),
     panel.grid.major.y = element_blank(),
     axis.ticks.y = element_blank(),
+    axis.text.x = element_text(size = 11, colour = "grey25"),
+    axis.text.y = element_text(size = 11, colour = "grey25"),
+    axis.title.x = element_text(size = 12, hjust = zero_axis_fraction),
+    axis.title.y = element_text(size = 12),
     legend.position = "bottom"
   )
+
+pvalue_plot_data <- pairwise_results %>%
+  filter(
+    group_1 == "Positive",
+    group_2 == "Negative"
+  ) %>%
+  mutate(
+    p_label = if_else(
+      welch_p_value < 0.001,
+      "<0.001",
+      sprintf("%.3f", welch_p_value)
+    )
+  )
+
+pvalue_panel <- ggplot(
+  pvalue_plot_data,
+  aes(
+    x = 1.00,
+    y = event,
+    label = p_label
+  )
+) +
+  geom_text(size = 3.1, colour = "grey20") +
+  scale_x_continuous(
+    limits = c(0.5, 1.5),
+    breaks = NULL,
+    expand = expansion(mult = 0)
+  ) +
+  scale_y_discrete(
+    limits = rev(levels(boxplot_data$event))
+  ) +
+  labs(
+    x = NULL,
+    y = NULL,
+    title = "Pos vs Neg\nP-value"
+    #title = "Positive vs Negative\nWelch p-value\n(unadjusted)"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(
+    panel.grid = element_blank(),
+    axis.text.x = element_text(size = 8, colour = "grey25"),
+    axis.text.y = element_blank(),
+    axis.ticks = element_blank(),
+    plot.title = element_text(
+      size = 8.5,
+      face = "bold",
+      hjust = 0.5,
+      lineheight = 0.95,
+      margin = margin(b = 3)
+    ),
+    plot.margin = margin(5.5, 5.5, 5.5, 0)
+  )
+
+boxplot_legend <- cowplot::get_plot_component(
+  boxplot_base +
+    theme(
+      legend.position = "bottom",
+      legend.box.margin = margin(0, 0, 0, 0)
+    ),
+  "guide-box-bottom"
+)
+
+boxplot_body <- cowplot::plot_grid(
+  boxplot_base + theme(legend.position = "none"),
+  pvalue_panel,
+  nrow = 1,
+  align = "h",
+  axis = "tb",
+  rel_widths = c(6.3, 0.75)
+)
+
+main_plot_fraction <- 6.3 / (6.3 + 0.75)
+legend_anchor_x <- main_plot_fraction * (
+  0.12 + 0.88 * zero_axis_fraction
+)
+
+boxplot_legend_row <- cowplot::ggdraw() +
+  cowplot::draw_grob(
+    boxplot_legend,
+    x = legend_anchor_x - 0.18,
+    y = 0,
+    width = 0.36,
+    height = 1
+  )
+
+boxplot_plot <- cowplot::plot_grid(
+  boxplot_body,
+  boxplot_legend_row,
+  ncol = 1,
+  rel_heights = c(1, 0.16)
+)
 
 boxplot_plot
 
 ggsave(
   filename = file.path(figure_dir, "testing_timeline_boxplot.pdf"),
   plot = boxplot_plot,
-  width = 9,
-  height = 4
+  width = 10,
+  height = 3.85
 )
 
 ggsave(
   filename = file.path(figure_dir, "testing_timeline_boxplot.png"),
   plot = boxplot_plot,
-  width = 9,
-  height = 4,
+  width = 10,
+  height = 3.85,
   dpi = 600,
   bg = "white"
 )

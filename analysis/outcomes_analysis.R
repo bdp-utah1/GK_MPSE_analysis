@@ -13,9 +13,9 @@ pos_vs_neg_logit_data <- cohort_manifest %>%
   filter(patient_result == "Positive" | patient_result == "Negative") %>% 
   mutate(outcome = if_else(patient_result=="Positive", 1, 0))
 
-summary(glm(outcome ~ recorded_review_percentile, data = pos_vs_neg_logit_data, family = binomial))
-t.test(recorded_review_percentile ~ outcome, data=pos_vs_neg_logit_data)
-
+#summary(glm(outcome ~ recorded_review_percentile, data = pos_vs_neg_logit_data, family = binomial))
+#t.test(recorded_review_percentile ~ outcome, data=pos_vs_neg_logit_data)
+pos_vs_neg_test <- wilcox.test(recorded_review_percentile ~ outcome, data=pos_vs_neg_logit_data, exact=FALSE, correct=TRUE)
 
 # MPSE score association with Pos vs Unc Dx
 pos_vs_unc_logit_data <- cohort_manifest %>% 
@@ -24,8 +24,9 @@ pos_vs_unc_logit_data <- cohort_manifest %>%
   filter(patient_result == "Positive" | patient_result == "Uncertain") %>% 
   mutate(outcome = if_else(patient_result=="Positive", 1, 0))
 
-summary(glm(outcome ~ recorded_review_percentile, data = pos_vs_unc_logit_data, family = binomial))
-t.test(recorded_review_percentile ~ outcome, data=pos_vs_unc_logit_data)
+#summary(glm(outcome ~ recorded_review_percentile, data = pos_vs_unc_logit_data, family = binomial))
+#t.test(recorded_review_percentile ~ outcome, data=pos_vs_unc_logit_data)
+pos_vs_unc_test <- wilcox.test(recorded_review_percentile ~ outcome, data=pos_vs_unc_logit_data, exact=FALSE, correct=TRUE)
 
 
 
@@ -54,8 +55,8 @@ untested_status_map <- c(
 
 # Change the numbers here to use different plotting symbols.
 untested_reason_shapes <- c(
-  "Declined Testing" = 17,
-  "Unable to Contact" = 15,
+  "Declined Testing" = 2,
+  "Unable to Contact" = 0,
   "Deceased" = 4,
   "Reason Unknown" = 1
 )
@@ -115,19 +116,29 @@ result_colors <- c(
   "Positive"   = "#D55E00",
   "Uncertain"  = "#009E73",
   "Negative"   = "#0072B2",
-  # "Incomplete" = "#8E44AD",
-  "Untested"   = "#999999"
+  "Untested"   = "#888888"
 )
+
+# significance_data <- tibble(
+#   subset = factor(
+#     c("Tested", "Tested"),
+#     levels = c("Tested", "Untested")
+#   ),
+#   xmin = c(1, 1),
+#   xmax = c(2, 3),
+#   y_position = c(102, 106),
+#   annotations = c(paste0("p=", signif(pos_vs_unc_test$p.value, 2)), paste0("p=", signif(pos_vs_neg_test$p.value, 2)))
+# )
 
 significance_data <- tibble(
   subset = factor(
-    c("Tested", "Tested"),
+    c("Tested"),
     levels = c("Tested", "Untested")
   ),
-  xmin = c(1, 1),
-  xmax = c(2, 3),
-  y_position = c(102, 106),
-  annotations = c("p=0.10", "p=0.0012")
+  xmin = c(1),
+  xmax = c(3),
+  y_position = c(104),
+  annotations = c(paste0("p=", signif(pos_vs_neg_test$p.value, 2)))
 )
 
 grouped_percentiles_plot <- grouped_percentiles_data %>% 
@@ -158,7 +169,7 @@ grouped_percentiles_plot <- grouped_percentiles_data %>%
     width = 0.15,
     height = 0,
     size = 1.9,
-    alpha = 0.5
+    alpha = 0.8
   ) +
   geom_signif(
     data = significance_data,
@@ -187,7 +198,7 @@ grouped_percentiles_plot <- grouped_percentiles_data %>%
     color = "none",
     shape = guide_legend(
       title = "Reason not tested",
-      override.aes = list(color = "#555555", alpha = 0.8, size = 3)
+      override.aes = list(color = "#444444", alpha = 1, size = 3)
     )
   ) +
   scale_y_continuous(
@@ -212,12 +223,23 @@ grouped_percentiles_plot <- grouped_percentiles_data %>%
     legend.position = "right"
   )
 
+grouped_percentiles_plot
+
 
 ggsave(
   filename = "/home/bennet/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis/output/figures/grouped_percentile_boxplots_small.svg",
   plot = grouped_percentiles_plot,
   width = 8,
-  height = 10,
+  height = 8,
   units = "in",
+  bg = "white"
+)
+
+ggsave(
+  filename = "/home/bennet/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis/output/figures/grouped_percentile_boxplots_small.png",
+  plot = grouped_percentiles_plot,
+  width = 8,
+  height = 8,
+  dpi = 600,
   bg = "white"
 )

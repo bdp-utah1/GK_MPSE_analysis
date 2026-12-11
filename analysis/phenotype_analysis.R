@@ -18,6 +18,9 @@ training_raw_hpo_codes_path <- paste0(
 training_clean_hpo_codes_path <- paste0(
   "mpse_data/HPO_versions/training_dataset_clean_codes.txt"
 )
+cohort_manifest_path <- "output/data/master_cohort_analysis.csv"
+mpse_patient_path <- "mpse_data/synthetic_mpse_patients.tsv"
+mpse_hpo_path <- "mpse_data/synthetic_mpse_hpo.tsv"
 hpo_modifier_roots <- c(
   "HP:0000005", # Mode of inheritance
   "HP:0012823", # Clinical modifier
@@ -328,64 +331,96 @@ training_retained_descendant_lookup <- map_dfr(
 )
 
 
-defunct_mrn_4879 <- "X014455166"
-current_mrn_4879 <- "X014453675"
-
-cern_unmerged_mrn_4048 <- "650480153"
-epic_unmerged_mrn_4048 <- "X014183906"
-
-mosc_patnt <- read_csv(
-  "~/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis_copy/mosaic_data/patient_level_data.csv",
+cohort_manifest <- read_csv(
+  cohort_manifest_path,
   show_col_types = FALSE
-) %>%
-  select(
-    project_id,
-    mrn,
-    dob,
-    mpse_admit_date,
-    mpse_review_date,
-    mpse_cp_percent
+)
+
+required_manifest_fields <- c(
+  "patient_id",
+  "project_id",
+  "reviewed",
+  "dob",
+  "reviewed_raw_mpse_admit_date",
+  "reviewed_raw_mpse_review_date",
+  "recorded_review_percentile",
+  "gk_enrolled",
+  "has_any_test",
+  "patient_result"
+)
+
+missing_manifest_fields <- setdiff(
+  required_manifest_fields,
+  names(cohort_manifest)
+)
+
+if (length(missing_manifest_fields) > 0L) {
+  stop(
+    "The master cohort manifest is missing required fields: ",
+    paste(missing_manifest_fields, collapse = ", ")
   )
+}
 
-mosc_outcm <- read_csv(
-  "~/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis_copy/output/data/reviewed_cohort_analysis.csv",
-  show_col_types = FALSE
-) %>%
-  select(
+if (anyDuplicated(cohort_manifest$patient_id)) {
+  stop("The master cohort manifest contains duplicate patient IDs.")
+}
+
+mosc_data <- cohort_manifest %>%
+  filter(reviewed) %>%
+  transmute(
     project_id,
+    mrn = patient_id,
+    dob,
+    mpse_admit_date = reviewed_raw_mpse_admit_date,
+    mpse_review_date = reviewed_raw_mpse_review_date,
+    mpse_cp_percent = recorded_review_percentile,
     gk_enrolled,
     has_any_test,
-    has_classifiable_completed_result,
+    has_classifiable_completed_result =
+      has_any_test & !is.na(patient_result),
     patient_result
   )
 
-mosc_data <- inner_join(mosc_patnt, mosc_outcm, by = "project_id")
+if (anyNA(mosc_data[c(
+  "project_id",
+  "mrn",
+  "dob",
+  "mpse_admit_date",
+  "mpse_review_date",
+  "mpse_cp_percent",
+  "has_any_test",
+  "has_classifiable_completed_result"
+)])) {
+  stop("Reviewed patients have missing required fields in the manifest.")
+}
 
 
 mpse_patnt <- read_tsv(
-  "~/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis_copy/mpse_data/filtered_patient.tsv",
+  mpse_patient_path,
   show_col_types = FALSE
 )
 
 mpse_pheno <- read_tsv(
-  "~/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis_copy/mpse_data/filtered_patient_hpo.tsv",
+  mpse_hpo_path,
   show_col_types = FALSE
 ) %>%
   select(-note_dtm)
 
+unmatched_reviewed_patients <- mosc_data %>%
+  select(mrn, dob) %>%
+  anti_join(
+    mpse_patnt %>% transmute(mrn = patient_id, dob),
+    by = c("mrn", "dob")
+  )
+
+if (nrow(unmatched_reviewed_patients) > 0L) {
+  stop(
+    "At least one reviewed manifest patient does not match the MPSE ",
+    "patient data by patient ID and date of birth."
+  )
+}
+
 mpse_data <- inner_join(mpse_patnt, mpse_pheno, by = "patient_id") %>%
-  mutate(
-    patient_id = str_replace(
-      patient_id,
-      defunct_mrn_4879,
-      current_mrn_4879
-    ),
-    patient_id = str_replace(
-      patient_id,
-      cern_unmerged_mrn_4048,
-      epic_unmerged_mrn_4048
-    )
-  ) %>%
   rename(mrn = patient_id)
 
 df <- full_join(mosc_data, mpse_data, by = join_by(mrn, dob)) %>%
@@ -1448,6 +1483,10 @@ analysis_parameters <- tribble(
   "Phenotype cutoff", "load_date <= mpse_review_date",
   "Cutoff inclusivity", "Terms loaded on the review date are included",
   "Lower phenotype date bound", "None; MPSE phenotype data are cumulative",
+  "Cohort manifest", cohort_manifest_path,
+  "Reviewed cohort definition", "reviewed is TRUE in the cohort manifest",
+  "MPSE patient file", mpse_patient_path,
+  "MPSE phenotype file", mpse_hpo_path,
   "HPO ontology release", hpo_ontology_release,
   "HPO ontology file", hpo_ontology_path,
   "Confirmed training HPO release", training_hpo_release,

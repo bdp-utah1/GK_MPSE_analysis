@@ -5,7 +5,7 @@ library(gtsummary)
 
 # File paths ------------------------------------------------------------------
 
-project_dir <- "/home/bennet/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis"
+project_dir <- "/home/bennet/Documents/phd/yandell/gene_kids/data/GK_MPSE_analysis_copy"
 
 cohort_file <- file.path(
   project_dir,
@@ -383,6 +383,78 @@ table1c_gt <- style_table(
 )
 
 
+# Combined landscape table ----------------------------------------------------
+
+# The reviewed-overall column from Panel B is hidden because the identical
+# Reviewed column is already present in Panel A.
+table1b_without_redundant_reviewed <- table1b %>%
+  modify_column_hide(columns = stat_0)
+
+table1_combined <- tbl_merge(
+  tbls = list(
+    table1a,
+    table1b_without_redundant_reviewed,
+    table1c
+  ),
+  tab_spanner = c(
+    "**Cohort and review status**",
+    "**Testing status among reviewed**",
+    "**Diagnostic result among tested**"
+  )
+)
+
+combined_table_footnote <- paste(
+  "P-values compare Reviewed with Unreviewed, Tested with Untested, and",
+  "Positive with Uncertain with Negative within their respective column",
+  "groups; the Full cohort column is descriptive only.",
+  "Continuous variables were compared using the Wilcoxon rank-sum test",
+  "(two groups) or Kruskal-Wallis test (three groups).",
+  "Categorical variables were compared using Fisher's exact test with",
+  "Monte Carlo simulated p-values (100,000 replicates).",
+  "Unknown and declined responses are shown explicitly.",
+  "The full-cohort time-to-review estimate includes reviewed patients only;",
+  "this measure is undefined for unreviewed patients."
+)
+
+table1_combined_gt <- table1_combined %>%
+  as_gt() %>%
+  tab_header(
+    title = md("**Table 1. Patient cohort characteristics**"),
+    subtitle = md("**Combined cohort, testing, and diagnostic comparisons**")
+  ) %>%
+  tab_source_note(source_note = combined_table_footnote) %>%
+  tab_style(
+    style = list(
+      cell_fill(color = "#F2F2F2"),
+      cell_text(weight = "bold")
+    ),
+    locations = cells_column_spanners()
+  ) %>%
+  tab_style(
+    style = cell_borders(
+      sides = "right",
+      color = "#777777",
+      weight = px(2)
+    ),
+    locations = cells_body(columns = c(p.value_1, p.value_2))
+  ) %>%
+  tab_style(
+    style = cell_borders(
+      sides = "right",
+      color = "#777777",
+      weight = px(2)
+    ),
+    locations = cells_column_labels(columns = c(p.value_1, p.value_2))
+  ) %>%
+  tab_options(
+    table.width = pct(100),
+    table.font.size = px(10),
+    data_row.padding = px(3),
+    column_labels.padding = px(4),
+    heading.align = "left"
+  )
+
+
 # Save output -----------------------------------------------------------------
 
 output_tables <- list(
@@ -401,4 +473,319 @@ if (Sys.getenv("GK_MPSE_SKIP_SAVE", unset = "false") != "true") {
       expand = 5
     )
   )
+
+  gtsave(
+    table1_combined_gt,
+    filename = file.path(
+      figure_dir,
+      "cohort_characteristics_combined.png"
+    ),
+    zoom = 2,
+    expand = 5,
+    vwidth = 1900
+  )
 }
+
+
+
+
+
+# Table 2: clinical recommendations and downstream testing ---------------------
+
+reviewed_cohort <- cohort_manifest %>%
+  filter(!is.na(project_id))
+
+n_reviewed <- nrow(reviewed_cohort)
+n_tested <- sum(reviewed_cohort$has_any_test %in% TRUE)
+
+format_n_pct <- function(numerator, denominator) {
+  sprintf(
+    "%d/%d (%.1f%%)",
+    numerator,
+    denominator,
+    100 * numerator / denominator
+  )
+}
+
+format_compact_number <- function(x) {
+  if_else(
+    abs(x - round(x)) < sqrt(.Machine$double.eps),
+    sprintf("%.0f", x),
+    sprintf("%.1f", x)
+  )
+}
+
+make_count_row <- function(section, measure, numerator, denominator) {
+  tibble(
+    section = section,
+    measure = measure,
+    value = format_n_pct(numerator, denominator)
+  )
+}
+
+post_review_order_days <- reviewed_cohort %>%
+  filter(post_review_any_test %in% TRUE) %>%
+  transmute(
+    days = as.numeric(
+      as.Date(primary_test_raw_order_submitted) -
+        as.Date(reviewed_raw_mpse_review_date)
+    )
+  ) %>%
+  pull(days)
+
+if (any(is.na(post_review_order_days))) {
+  stop(
+    "At least one patient classified as having post-review testing is missing ",
+    "a usable test-order or MPSE-review date."
+  )
+}
+
+post_review_order_summary <- c(
+  median = median(post_review_order_days),
+  q1 = quantile(post_review_order_days, 0.25, names = FALSE),
+  q3 = quantile(post_review_order_days, 0.75, names = FALSE)
+)
+
+table2_data <- bind_rows(
+  make_count_row(
+    "Clinical recommendation at review",
+    "GeneKids WGS referral",
+    sum(reviewed_cohort$mpse_rec == "GK WGS Referral", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Clinical recommendation at review",
+    "Already consulted Genetics",
+    sum(reviewed_cohort$mpse_rec == "Already Consulted Genetics", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Clinical recommendation at review",
+    "Genetics consultation",
+    sum(reviewed_cohort$mpse_rec == "Genetics Consult", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Clinical recommendation at review",
+    "Previous WGS",
+    sum(reviewed_cohort$mpse_rec == "Previous WGS", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Clinical recommendation at review",
+    "Previous genetic testing",
+    sum(reviewed_cohort$mpse_rec == "Previous Genetic Testing", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Clinical recommendation at review",
+    "Other",
+    sum(reviewed_cohort$mpse_rec == "Other", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Testing and enrollment",
+    "Any usable genetic testing",
+    sum(reviewed_cohort$has_any_test %in% TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Testing and enrollment",
+    "Any WGS",
+    sum(reviewed_cohort$has_wgs %in% TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Testing and enrollment",
+    "Any non-WGS testing",
+    sum(reviewed_cohort$has_non_wgs %in% TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Testing and enrollment",
+    "Non-WGS testing without WGS",
+    sum(
+      reviewed_cohort$has_non_wgs %in% TRUE &
+        reviewed_cohort$has_wgs %in% FALSE
+    ),
+    n_reviewed
+  ),
+  make_count_row(
+    "Testing and enrollment",
+    "GeneKids enrollment",
+    sum(reviewed_cohort$gk_enrolled %in% TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Testing and enrollment",
+    "Post-review testing among patients without pre-review testing",
+    sum(reviewed_cohort$post_review_any_test %in% TRUE),
+    sum(reviewed_cohort$eligible_for_post_review_any_test %in% TRUE)
+  ),
+  make_count_row(
+    "Testing and enrollment",
+    "Post-review WGS among patients without pre-review WGS",
+    sum(reviewed_cohort$post_review_wgs %in% TRUE),
+    sum(reviewed_cohort$eligible_for_post_review_wgs %in% TRUE)
+  ),
+  make_count_row(
+    "Testing and enrollment",
+    "Post-review GeneKids enrollment among patients not enrolled before review",
+    sum(reviewed_cohort$post_review_gk_enrollment %in% TRUE),
+    sum(reviewed_cohort$eligible_for_post_review_gk_enrollment %in% TRUE)
+  ),
+  # tibble(
+  #   section = "Testing and enrollment",
+  #   measure = "Review to post-review test order, median (IQR), days",
+  #   value = paste0(
+  #     format_compact_number(post_review_order_summary[["median"]]),
+  #     " (",
+  #     format_compact_number(post_review_order_summary[["q1"]]),
+  #     ", ",
+  #     format_compact_number(post_review_order_summary[["q3"]]),
+  #     ")"
+  #   )
+  # ),
+  make_count_row(
+    "Documented care-process timing",
+    "Genetics consultation before review",
+    sum(reviewed_cohort$genetics_consult_timing == "Pre-review", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Documented care-process timing",
+    "Genetics consultation on/after review",
+    sum(reviewed_cohort$genetics_consult_timing == "Post-review", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Documented care-process timing",
+    "Genetics consultation timing unknown/not documented",
+    sum(
+      reviewed_cohort$genetics_consult_timing == "Unknown/not documented",
+      na.rm = TRUE
+    ),
+    n_reviewed
+  ),
+  make_count_row(
+    "Documented care-process timing",
+    "GeneKids referral before review",
+    sum(reviewed_cohort$gk_referral_timing == "Pre-review", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Documented care-process timing",
+    "GeneKids referral on/after review",
+    sum(reviewed_cohort$gk_referral_timing == "Post-review", na.rm = TRUE),
+    n_reviewed
+  ),
+  make_count_row(
+    "Documented care-process timing",
+    "GeneKids referral timing unknown/not documented",
+    sum(
+      reviewed_cohort$gk_referral_timing == "Unknown/not documented",
+      na.rm = TRUE
+    ),
+    n_reviewed
+  ),
+  make_count_row(
+    "Patient-level result among tested patients",
+    "Positive",
+    sum(reviewed_cohort$patient_result == "Positive", na.rm = TRUE),
+    n_tested
+  ),
+  make_count_row(
+    "Patient-level result among tested patients",
+    "Uncertain",
+    sum(reviewed_cohort$patient_result == "Uncertain", na.rm = TRUE),
+    n_tested
+  ),
+  make_count_row(
+    "Patient-level result among tested patients",
+    "Negative",
+    sum(reviewed_cohort$patient_result == "Negative", na.rm = TRUE),
+    n_tested
+  )
+)
+
+# Check that the mutually exclusive categories used in Table 2 fully partition
+# their intended denominators.
+if (
+  sum(table2_data$section == "Clinical recommendation at review") != 6 ||
+  sum(!is.na(reviewed_cohort$mpse_rec)) != n_reviewed ||
+  sum(!is.na(reviewed_cohort$patient_result)) != n_tested
+) {
+  stop("Table 2 category validation failed; review the source classifications.")
+}
+
+table2_footnote <- paste(
+  "Testing categories are not mutually exclusive.",
+  "Post-review testing analyses exclude patients with the corresponding",
+  "pre-review testing. Same-day orders and events are classified as",
+  "post-review. Positive results are considered molecular diagnoses;",
+  "uncertain results are shown separately. A missing consultation or referral",
+  "date is treated as unknown/not documented, not as evidence that the event",
+  "did not occur. Test modality, including rapid WGS where documented, is",
+  "reported separately in Supplementary Table S1."
+)
+
+table2_gt <- table2_data %>%
+  gt(
+    rowname_col = "measure",
+    groupname_col = "section"
+  ) %>%
+  cols_label(
+    #value = md("**n/N (%) or median (IQR)**")
+    value = md("**n/N (%)**")
+  ) %>%
+  tab_stubhead(label = md("**Measure**")) %>%
+  tab_header(
+    title = md(
+      "**Table 2. Clinical review recommendations and downstream testing**"
+    ),
+    subtitle = md(paste0("**Reviewed patients (N = ", n_reviewed, ")**"))
+  ) %>%
+  # tab_source_note(source_note = table2_footnote) %>%
+  tab_style(
+    style = list(
+      cell_fill(color = "#F2F2F2"),
+      cell_text(weight = "bold")
+    ),
+    locations = cells_row_groups()
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = value
+  ) %>%
+  cols_width(
+    stub() ~ pct(72),
+    value ~ pct(28)
+  ) %>%
+  tab_options(
+    container.width = pct(100),
+    table.width = pct(95),
+    table.align = "left",
+    table.margin.right = px(20),
+    table.layout = "fixed",
+    table.font.size = px(12),
+    data_row.padding = px(4),
+    column_labels.padding = px(5),
+    row_group.padding = px(5),
+    heading.align = "left"
+  )
+
+
+# Save output -----------------------------------------------------------------
+
+
+gtsave(
+  table2_gt,
+  filename = file.path(
+    figure_dir,
+    "table2_clinical_review_and_downstream_testing.png"
+  ),
+  zoom = 3,
+  expand = 5,
+  vwidth = 700
+)
+
